@@ -94,6 +94,8 @@ class User(UserMixin):
                 "created_at": datetime.utcnow(),
                 "last_login": None,
                 "is_active": True,
+                "storage": "mongodb",
+                "signup_source": "web",
             }
             result = mongo.db.users.insert_one(doc)
             doc["_id"] = result.inserted_id

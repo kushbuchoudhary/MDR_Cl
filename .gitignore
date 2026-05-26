@@ -1,0 +1,144 @@
+# ============================================================
+#  MDR AI System — .gitignore
+#  Place this file in your project ROOT (MDR_Project_Backup/)
+# ============================================================
+
+
+# ── SECRETS & ENVIRONMENT (NEVER push these) ────────────────
+.env
+.env.*
+.env.local
+.env.development
+.env.production
+*.secret
+secrets.py
+config_secrets.py
+
+
+# ── PYTHON ──────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+wheels/
+
+
+# ── VIRTUAL ENVIRONMENT ──────────────────────────────────────
+venv/
+env/
+.venv/
+.env/
+ENV/
+mdr_env/
+
+
+# ── MONGODB LOCAL DATABASE FILES ─────────────────────────────
+data/
+data/db/
+*.wt
+*.bson
+mongod.lock
+WiredTiger
+WiredTiger.lock
+WiredTiger.turtle
+WiredTigerHS.wt
+journal/
+diagnostic.data/
+_mdb_catalog.wt
+sizeStorer.wt
+storage.bson
+_tmp/
+
+
+# ── ML MODELS (large files) ───────────────────────────────────
+*.pkl
+*.pt
+*.h5
+*.hdf5
+*.weights
+*.onnx
+yolov8*.pt
+yolov8*.onnx
+mdr_backend/models/latest_model.pkl
+mdr_backend/models/xgboost_v1.pkl
+
+
+# ── UPLOADED PATIENT FILES (medical data) ────────────────────
+mdr_backend/static/uploads/
+static/uploads/
+uploads/
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+
+# ── PATIENT DATA FILES ────────────────────────────────────────
+patients_registry.json
+*.patient.json
+mdr_backend/data/
+
+
+# ── DATASET (if sensitive) ────────────────────────────────────
+# Comment out if you WANT to push dataset.csv
+dataset.csv
+
+
+# ── LOGS ──────────────────────────────────────────────────────
+*.log
+logs/
+mdr_backend/logs/
+
+
+# ── VS CODE ───────────────────────────────────────────────────
+.vscode/
+*.code-workspace
+
+
+# ── OS FILES ──────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+
+# ── PYTEST / COVERAGE ─────────────────────────────────────────
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+
+# ── JUPYTER NOTEBOOKS (if any) ────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb
+
+
+# ── WHAT WILL BE PUSHED (for your reference) ─────────────────
+# ✅ app.py
+# ✅ run.py
+# ✅ config.py
+# ✅ requirements.txt
+# ✅ populate_data.py
+# ✅ routes/*.py
+# ✅ models/*.py  (code only, not .pkl files)
+# ✅ services/*.py
+# ✅ utils/*.py
+# ✅ templates/*.html
+# ✅ static/css, static/js  (not uploads/)
+# ✅ README.md
+# ✅ .gitignore
+# ❌ .env             (secrets)
+# ❌ data/db/         (local MongoDB)
+# ❌ __pycache__/     (compiled Python)
+# ❌ *.pkl            (ML model binaries)
+# ❌ static/uploads/  (patient videos/photos)
+# ❌ dataset.csv      (patient data)

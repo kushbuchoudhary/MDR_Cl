@@ -331,12 +331,20 @@ def process_video_file(video_path: str, user_id: str = None, camera_id: str = "c
                         
                         if duration_frames % 80 == 0:
                             logger.info(
-                                "👥 Contact: Patient %s (Track %s) ↔ Person (Track %s) for %.1fs",
+                                "👥 Proximity: Patient %s (Track %s) ↔ Person (Track %s) for %.1fs",
                                 patient_obj.name, patient_track_id, other_id, duration_seconds
+                            )
+                            label = (
+                                "Contact recorded"
+                                if duration_seconds >= min_duration
+                                else f"Proximity (need {min_duration:.0f}s to record)"
                             )
                             socketio.emit("detection_event", {
                                 "timestamp": datetime.utcnow().isoformat(),
-                                "event": f"👥 Contact: {patient_obj.name} ↔ Person {other_id} ({duration_seconds:.1f}s)",
+                                "event": (
+                                    f"👥 {label}: {patient_obj.name} ↔ Person {other_id} "
+                                    f"({duration_seconds:.1f}s)"
+                                ),
                             })
                         
                         if duration_seconds >= min_duration and contact_key not in recorded_contact_keys:
@@ -372,6 +380,12 @@ def process_video_file(video_path: str, user_id: str = None, camera_id: str = "c
                                 "contact_duration_seconds": duration_seconds,
                                 "distance_meters": round(float(distance_meters), 2),
                                 "distance_normalized": normalized_dist,
+                                "mask_status": 0,
+                                "zone_multiplier": float(risk_features.get("zone_multiplier", 1.5)),
+                                "mdr_patient_present": 1,
+                                "repeated_contact_count": int(contact_with_patients[contact_key]),
+                                "same_room_duration": float(duration_seconds),
+                                "ventilation_score": 0.5,
                                 "risk_score": round(risk_score, 4),
                                 "risk_level": risk_level,
                                 "shap_reasons": shap_reasons,
@@ -383,17 +397,30 @@ def process_video_file(video_path: str, user_id: str = None, camera_id: str = "c
                             try:
                                 mongo.db.contacts.insert_one(contact_doc)
                                 results["contacts_of_patients"].append(contact_doc)
-                                
-                                logger.warning(
-                                    "⚠️ HIGH-RISK: %s had %s contact with Track %s",
-                                    patient_obj.name, 
-                                    contact_doc["risk_level"],
-                                    other_id
+
+                                msg = (
+                                    f"{contact_doc['risk_level'].upper()} contact: {patient_obj.name} "
+                                    f"with Person {other_id} ({duration_seconds:.1f}s)"
                                 )
+                                logger.warning("⚠️ %s", msg)
                                 socketio.emit("detection_event", {
                                     "timestamp": datetime.utcnow().isoformat(),
-                                    "event": f"⚠️ {contact_doc['risk_level'].upper()}-RISK: {patient_obj.name} contact ({duration_seconds:.1f}s)",
+                                    "event": f"✅ Recorded — {msg}",
                                 })
+                                if risk_score >= float(thresholds.get("high_risk_score", 0.61)):
+                                    from services.alert_service import trigger_alert
+                                    trigger_alert(
+                                        alert_type="high_risk",
+                                        entity_key=f"video_{contact_key}",
+                                        message=msg,
+                                        risk_score=risk_score,
+                                        socketio=socketio,
+                                    )
+                                    socketio.emit("new_alert", {
+                                        "message": msg,
+                                        "risk_score": risk_score,
+                                        "risk_level": risk_level,
+                                    })
                             except Exception as e:
                                 logger.error("Contact insert error: %s", e)
 
@@ -425,8 +452,12 @@ def process_video_file(video_path: str, user_id: str = None, camera_id: str = "c
         results["total_unique_contacts"] = len(contact_with_patients)
         results["unique_tracks"] = len(seen_track_ids)
 
+        from services.threshold_service import get_effective_thresholds
+        final_thresholds = get_effective_thresholds(ward=ward)
+        min_duration_final = float(final_thresholds.get("duration_seconds", 30))
+
         logger.info(
-            "✅ DETECTION COMPLETE: %d patients found | %d high-risk contacts | %.1fs",
+            "✅ DETECTION COMPLETE: %d patients found | %d recorded contacts | %.1fs",
             len(results["registered_patients_found"]),
             len(results["contacts_of_patients"]),
             results["processing_time_seconds"]
@@ -438,6 +469,8 @@ def process_video_file(video_path: str, user_id: str = None, camera_id: str = "c
                 "patients_detected": len(results["registered_patients_found"]),
                 "patients_names": [p["name"] for p in results["registered_patients_found"]],
                 "contacts_found": len(results["contacts_of_patients"]),
+                "proximity_pairs": len(contact_with_patients),
+                "min_duration_seconds": min_duration_final,
                 "person_detections": results["person_detections"],
                 "unique_tracks": results["unique_tracks"],
                 "processing_time": results["processing_time_seconds"],

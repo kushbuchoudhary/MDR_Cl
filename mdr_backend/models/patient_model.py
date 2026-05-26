@@ -1,6 +1,6 @@
 """
 models/patient_model.py — MDR Patient document model.
-Stores patient metadata and face embeddings (NOT raw images).
+Stores patient metadata, face embeddings, and photo reference (GridFS in MongoDB).
 """
 
 import logging
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 class Patient:
     """
     Represents a registered MDR patient.
-    Face embeddings are stored as lists of floats — raw images are never saved.
+    Face embeddings are stored as lists of floats; registration photos are stored in MongoDB GridFS.
     """
 
     def __init__(self, doc: dict):
@@ -51,9 +51,17 @@ class Patient:
 
     # ── CRUD ──────────────────────────────────────────────────────────────────
     @staticmethod
-    def create(name: str, patient_id: str, ward: str, mdr_type: str,
-               embeddings: list, registered_by: str) -> "Patient | None":
-        """Insert a new MDR patient with their face embeddings."""
+    def create(
+        name: str,
+        patient_id: str,
+        ward: str,
+        mdr_type: str,
+        embeddings: list,
+        registered_by: str,
+        photo_file_id: str = "",
+        photo_filename: str = "",
+    ) -> "Patient | None":
+        """Insert a new MDR patient with face embeddings and optional GridFS photo."""
         try:
             doc = {
                 "name": name.strip(),
@@ -61,14 +69,25 @@ class Patient:
                 "ward": ward.strip(),
                 "mdr_type": mdr_type.strip(),
                 "embeddings": embeddings,   # list of 512-float vectors
+                "photo_file_id": photo_file_id or None,
+                "photo_filename": photo_filename or None,
                 "registered_by": registered_by,
                 "registered_at": datetime.utcnow(),
                 "is_active": True,
                 "detection_count": 0,
                 "last_detected": None,
+                "storage": "mongodb",
             }
             result = mongo.db.patients.insert_one(doc)
             doc["_id"] = result.inserted_id
+
+            # Permanent disk backup (survives Mongo restarts / populate_data clears)
+            try:
+                from services.patient_store_service import upsert_patient_backup
+                upsert_patient_backup(doc)
+            except Exception as backup_exc:
+                logger.warning("Patient disk backup failed: %s", backup_exc)
+
             logger.info("MDR patient registered: %s (%s)", name, patient_id)
             return Patient(doc)
         except Exception as exc:
@@ -83,6 +102,44 @@ class Patient:
         except Exception as exc:
             logger.error("Patient.get_all_active error: %s", exc)
             return []
+
+    @staticmethod
+    def get_all(include_inactive: bool = False) -> list:
+        """Return patients; by default only active."""
+        try:
+            query = {} if include_inactive else {"is_active": True}
+            return [Patient(d) for d in mongo.db.patients.find(query)]
+        except Exception as exc:
+            logger.error("Patient.get_all error: %s", exc)
+            return []
+
+    @staticmethod
+    def hard_delete(patient_mongo_id: str) -> bool:
+        """Permanently delete patient from MongoDB and disk backup."""
+        try:
+            doc = mongo.db.patients.find_one({"_id": ObjectId(patient_mongo_id)})
+            if not doc:
+                return False
+            mongo.db.patients.delete_one({"_id": doc["_id"]})
+            try:
+                from services.mongo_storage_service import delete_photo
+                if doc.get("photo_file_id"):
+                    delete_photo(str(doc["photo_file_id"]))
+            except Exception:
+                pass
+            try:
+                from services.patient_store_service import remove_patient_backup
+                remove_patient_backup(
+                    patient_id=str(doc.get("patient_id", "")),
+                    mongo_id=str(doc["_id"]),
+                )
+            except Exception:
+                pass
+            logger.info("Patient permanently deleted: %s", doc.get("name", ""))
+            return True
+        except Exception as exc:
+            logger.error("Patient.hard_delete error: %s", exc)
+            return False
 
     @staticmethod
     def get_by_id(patient_mongo_id: str) -> "Patient | None":

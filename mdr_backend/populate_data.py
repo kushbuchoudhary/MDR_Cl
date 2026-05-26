@@ -33,7 +33,9 @@ def populate_sample_data():
         
         admin_id = admin["_id"]
         
-        # Clear existing sample data (keep users)
+        # Clear existing sample data (keep users).
+        # Note: registered patients are also backed up to data/patients_registry.json
+        # and will be restored into MongoDB on the next app startup.
         collections_to_clear = ["patients", "contacts", "alerts", "predictions"]
         for coll in collections_to_clear:
             count = db[coll].delete_many({})

@@ -53,13 +53,65 @@ def predict_risk(features: dict) -> dict:
         return {"risk_score": 0.0, "risk_level": "Unknown", "shap_reasons": []}
 
 
-def retrain_model(df=None) -> dict:
-    """Force retrain the ML model (optionally with new DataFrame)."""
+def retrain_model(df=None, use_real_data: bool = True, dataset_path: str = None) -> dict:
+    """
+    Retrain the ML model.
+    Priority: explicit DataFrame > CSV dataset_path > MongoDB contacts.
+    Falls back to synthetic data only if no usable dataset is available.
+    """
     try:
         model = _get_model()
         if model is None:
             return {}
+
+        training_meta = {}
+        if df is None and dataset_path:
+            from services.threshold_service import get_effective_thresholds
+            from services.training_data_service import load_dataset_from_csv
+
+            thresholds = get_effective_thresholds()
+            df, training_meta = load_dataset_from_csv(
+                dataset_path,
+                label_threshold=float(thresholds.get("high_risk_score", 0.61)),
+            )
+            if df is not None:
+                logger.info(
+                    "Training on CSV dataset (%d rows, positive rate %.1f%%)",
+                    training_meta.get("n_samples", 0),
+                    100 * float(training_meta.get("positive_rate", 0)),
+                )
+            else:
+                logger.warning(
+                    "CSV training unavailable: %s — trying MongoDB or synthetic fallback.",
+                    training_meta.get("reason", "unknown"),
+                )
+
+        if df is None and use_real_data:
+            from services.threshold_service import get_effective_thresholds
+            from services.training_data_service import build_training_dataset
+
+            thresholds = get_effective_thresholds()
+            df, training_meta = build_training_dataset(
+                label_threshold=float(thresholds.get("high_risk_score", 0.61)),
+            )
+            if df is not None:
+                logger.info(
+                    "Training on %d real contact events (positive rate %.1f%%)",
+                    training_meta.get("n_samples", 0),
+                    100 * float(training_meta.get("positive_rate", 0)),
+                )
+            elif not dataset_path:
+                logger.warning(
+                    "Real-data training unavailable: %s — using synthetic fallback.",
+                    training_meta.get("reason", "unknown"),
+                )
+
         metrics = model.train(df)
+        if metrics and training_meta:
+            metrics["training_source"] = training_meta.get("source", "unknown")
+            metrics["positive_rate"] = training_meta.get("positive_rate", 0)
+            if training_meta.get("reason"):
+                metrics["training_note"] = training_meta["reason"]
         logger.info("Model retrained. Metrics: %s", metrics)
         return metrics
     except Exception as exc:

@@ -83,11 +83,17 @@ def signup():
             user = User.create(full_name, email, password, role)
             if user:
                 login_user(user)
-                flash(f"Account created! Welcome, {full_name}.", "success")
-                logger.info("New user registered: %s (%s)", email, role)
+                flash(
+                    f"Account created and saved permanently in MongoDB. Welcome, {full_name}.",
+                    "success",
+                )
+                logger.info("New user registered in MongoDB: %s (%s)", email, role)
                 return redirect(url_for("dashboard.index"))
             else:
-                flash("Email already registered or an error occurred.", "danger")
+                flash(
+                    "Registration failed — email may already exist, or MongoDB is not running.",
+                    "danger",
+                )
         except Exception as exc:
             logger.error("Signup error: %s", exc)
             flash("Registration failed. Please try again.", "danger")

@@ -37,7 +37,17 @@
       </button>
     </form>
     <div class="metric-lbl">Last: {{ model_metrics.get('trained_at','Never')[:10] }}</div>
+    <div class="metric-lbl small text-muted">
+      Source: {{ model_metrics.get('training_source','—') }}
+      · Samples: {{ model_metrics.get('n_samples','—') }}
+    </div>
   </div>
+</div>
+
+<div class="alert alert-info mb-4">
+  <strong>Train on real contact data:</strong> Retrain uses MongoDB contact events (distance, duration, zone, risk labels).
+  You need at least <b>20</b> valid contacts with both low-risk and high-risk examples.
+  New video/live detections automatically store ML feature fields for better training.
 </div>
 
 <div class="row g-4">
@@ -134,21 +144,43 @@
       </div>
       <div class="dash-card-body p-0">
         <table class="dash-table">
-          <thead><tr><th>Name</th><th>ID</th><th>Ward</th><th>MDR Type</th><th>Action</th></tr></thead>
+          <thead><tr><th>Name</th><th>ID</th><th>Ward</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             {% for p in patients %}
             {% set pd = p.to_dict() %}
-            <tr>
+            <tr class="{% if not pd.is_active %}opacity-75{% endif %}">
               <td>{{ pd.name }}</td>
               <td><code>{{ pd.patient_id }}</code></td>
               <td>{{ pd.ward }}</td>
-              <td><span class="badge bg-danger">{{ pd.mdr_type }}</span></td>
               <td>
+                {% if pd.is_active %}
+                <span class="badge bg-success">Active</span>
+                {% else %}
+                <span class="badge bg-secondary">Inactive</span>
+                {% endif %}
+              </td>
+              <td class="d-flex gap-1">
+                {% if pd.is_active %}
                 <form method="POST" action="{{ url_for('admin.deactivate_patient', patient_id=pd.id) }}"
-                      onsubmit="return confirm('Deactivate patient {{ pd.name }}?')">
+                      onsubmit="return confirm('Hide {{ pd.name }} from the dashboard? (Still kept in MongoDB)')">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                  <button class="btn btn-sm btn-outline-warning py-0">
+                  <button type="submit" class="btn btn-sm btn-outline-warning py-0" title="Deactivate (hide)">
                     <i class="bi bi-person-dash-fill"></i>
+                  </button>
+                </form>
+                {% else %}
+                <form method="POST" action="{{ url_for('admin.reactivate_patient', patient_id=pd.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                  <button type="submit" class="btn btn-sm btn-outline-success py-0" title="Reactivate">
+                    <i class="bi bi-person-check-fill"></i>
+                  </button>
+                </form>
+                {% endif %}
+                <form method="POST" action="{{ url_for('admin.delete_patient', patient_id=pd.id) }}"
+                      onsubmit="return confirm('Permanently delete {{ pd.name }} from MongoDB and backup? This cannot be undone.')">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                  <button type="submit" class="btn btn-sm btn-outline-danger py-0" title="Delete permanently">
+                    <i class="bi bi-trash-fill"></i>
                   </button>
                 </form>
               </td>

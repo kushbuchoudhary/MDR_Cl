@@ -127,16 +127,19 @@ class RiskMLModel:
         Returns a metrics dict.
         """
         try:
+            data_source = "real_contacts"
             if df is None or len(df) < 20:
                 logger.info("Using synthetic data for initial training.")
                 df = self._generate_synthetic_data()
+                data_source = "synthetic"
 
             X = df[FEATURE_COLS].values
             y = df["label"].values
 
-            X_train, X_test, y_train, y_test = train_test_split(
-                X, y, test_size=0.2, random_state=42, stratify=y
-            )
+            split_kwargs = {"test_size": 0.2, "random_state": 42}
+            if len(np.unique(y)) > 1:
+                split_kwargs["stratify"] = y
+            X_train, X_test, y_train, y_test = train_test_split(X, y, **split_kwargs)
 
             # Scale features
             X_train_scaled = self.scaler.fit_transform(X_train)
@@ -156,9 +159,11 @@ class RiskMLModel:
                 "precision":  round(precision_score(y_test, y_pred, zero_division=0), 4),
                 "recall":     round(recall_score(y_test, y_pred, zero_division=0), 4),
                 "f1_score":   round(f1_score(y_test, y_pred, zero_division=0), 4),
-                "roc_auc":    round(roc_auc_score(y_test, y_proba), 4),
+                "roc_auc":    round(roc_auc_score(y_test, y_proba), 4) if len(np.unique(y_test)) > 1 else 0.0,
                 "trained_at": datetime.utcnow().isoformat(),
                 "n_samples":  len(df),
+                "training_source": data_source,
+                "positive_rate": round(float(np.mean(y)), 4),
             }
 
             # Build SHAP explainer

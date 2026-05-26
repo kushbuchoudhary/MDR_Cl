@@ -102,14 +102,30 @@ def register_patient():
             img_path  = os.path.join(upload_folder, filename)
             embedding = generate_embedding(img_path)
 
-            # Delete uploaded image immediately after embedding
+            if not embedding:
+                try:
+                    os.remove(img_path)
+                except Exception:
+                    pass
+                flash("No face detected in uploaded image. Please retry.", "warning")
+                return render_template("register_patient.html")
+
+            from services.mongo_storage_service import save_patient_photo
+
+            photo_file_id = save_patient_photo(
+                img_path,
+                patient_id=patient_id,
+                original_filename=face_file.filename or filename,
+            )
+
+            # Remove temp disk copy after MongoDB GridFS save
             try:
                 os.remove(img_path)
             except Exception:
                 pass
 
-            if not embedding:
-                flash("No face detected in uploaded image. Please retry.", "warning")
+            if not photo_file_id:
+                flash("Failed to store patient photo in MongoDB.", "danger")
                 return render_template("register_patient.html")
 
             patient = Patient.create(
@@ -119,6 +135,8 @@ def register_patient():
                 mdr_type=mdr_type,
                 embeddings=[embedding],
                 registered_by=current_user.id,
+                photo_file_id=photo_file_id,
+                photo_filename=face_file.filename or filename,
             )
 
             if patient:
@@ -170,6 +188,30 @@ def alert_action(alert_id):
     except Exception as exc:
         logger.error("alert_action error: %s", exc)
         return jsonify({"success": False, "error": str(exc)}), 500
+
+
+@dashboard_bp.route("/patients/<patient_id>/photo")
+@login_required
+def patient_photo(patient_id):
+    """Serve the permanently stored patient registration photo from MongoDB GridFS."""
+    try:
+        from flask import Response
+        from app import mongo
+        from services.mongo_storage_service import get_photo
+
+        patient = mongo.db.patients.find_one({"_id": ObjectId(patient_id)})
+        if not patient or not patient.get("photo_file_id"):
+            return "Photo not found", 404
+
+        result = get_photo(str(patient["photo_file_id"]))
+        if not result:
+            return "Photo not found", 404
+
+        data, content_type, _ = result
+        return Response(data, mimetype=content_type)
+    except Exception as exc:
+        logger.error("patient_photo error: %s", exc)
+        return "Photo not found", 404
 
 
 @dashboard_bp.route("/patients/<patient_id>")

@@ -33,8 +33,8 @@ def create_app(config_class=None):
     Call this function to get a fully configured Flask app instance.
     """
     # Set template and static folders to use frontend assets
-    template_dir = os.path.join(os.path.dirname(__file__), "..", "..", "mdr_frontend", "mdr_frontend", "templates")
-    static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "mdr_frontend", "mdr_frontend", "static")
+    template_dir = os.path.join(os.path.dirname(__file__), "..", "mdr_frontend", "templates")
+    static_dir = os.path.join(os.path.dirname(__file__), "..", "mdr_frontend", "static")
     app = Flask(__name__, template_folder=template_dir, static_folder=static_dir)
 
     # ── Load config ───────────────────────────────────────────────────────────
@@ -81,6 +81,20 @@ def create_app(config_class=None):
     # ── Initialize database indexes (for fast queries) ────────────────────────
     with app.app_context():
         _create_database_indexes()
+        try:
+            from services.patient_store_service import (
+                restore_patients_to_mongo,
+                sync_all_patients_to_backup,
+            )
+            restored = restore_patients_to_mongo()
+            synced = sync_all_patients_to_backup()
+            logger.info(
+                "Patient persistence: restored=%d from backup, synced=%d to backup",
+                restored,
+                synced,
+            )
+        except Exception as exc:
+            logger.warning("Patient backup sync skipped: %s", exc)
 
     # ── Root redirect ─────────────────────────────────────────────────────────
     @app.route("/")

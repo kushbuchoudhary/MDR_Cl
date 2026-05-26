@@ -27,7 +27,7 @@ def index():
         from app import mongo
 
         users    = User.get_all()
-        patients = Patient.get_all_active()
+        patients = Patient.get_all(include_inactive=True)
         metrics  = get_model_metrics()
 
         # Quick stats
@@ -89,9 +89,11 @@ def retrain():
         from services.risk_service import retrain_model
         metrics = retrain_model()
         if metrics:
+            source = metrics.get("training_source", "unknown")
+            n = metrics.get("n_samples", 0)
             flash(
-                f"Model retrained ✔  AUC={metrics.get('roc_auc', 'N/A')}  "
-                f"F1={metrics.get('f1_score', 'N/A')}",
+                f"Model retrained on {source} data ({n} samples). "
+                f"AUC={metrics.get('roc_auc', 'N/A')}  F1={metrics.get('f1_score', 'N/A')}",
                 "success",
             )
             logger.info("Admin triggered retraining. Metrics: %s", metrics)
@@ -125,18 +127,66 @@ def delete_user(user_id):
     return redirect(url_for("admin.index"))
 
 
+@admin_bp.route("/delete-patient/<patient_id>", methods=["POST"])
+@login_required
+@admin_required
+def delete_patient(patient_id):
+    """Permanently delete patient from MongoDB and backup file."""
+    try:
+        from models.patient_model import Patient
+        if Patient.hard_delete(patient_id):
+            flash("Patient permanently deleted.", "success")
+        else:
+            flash("Could not delete patient.", "danger")
+    except Exception as exc:
+        logger.error("delete_patient error: %s", exc)
+        flash("Could not delete patient.", "danger")
+    return redirect(url_for("admin.index"))
+
+
+@admin_bp.route("/reactivate-patient/<patient_id>", methods=["POST"])
+@login_required
+@admin_required
+def reactivate_patient(patient_id):
+    """Reactivate a previously hidden patient."""
+    try:
+        from app import mongo
+        from bson import ObjectId
+        result = mongo.db.patients.update_one(
+            {"_id": ObjectId(patient_id)},
+            {"$set": {"is_active": True}},
+        )
+        if result.modified_count:
+            doc = mongo.db.patients.find_one({"_id": ObjectId(patient_id)})
+            if doc:
+                from services.patient_store_service import upsert_patient_backup
+                upsert_patient_backup(doc)
+            flash("Patient reactivated.", "success")
+        else:
+            flash("Patient not found or already active.", "warning")
+    except Exception as exc:
+        logger.error("reactivate_patient error: %s", exc)
+        flash("Could not reactivate patient.", "danger")
+    return redirect(url_for("admin.index"))
+
+
 @admin_bp.route("/deactivate-patient/<patient_id>", methods=["POST"])
 @login_required
 @admin_required
 def deactivate_patient(patient_id):
-    """Deactivate (soft-delete) an MDR patient record."""
+    """Deactivate (hide) an MDR patient — still kept in MongoDB."""
     try:
         from app import mongo
         from bson import ObjectId
-        mongo.db.patients.update_one(
+        result = mongo.db.patients.update_one(
             {"_id": ObjectId(patient_id)},
             {"$set": {"is_active": False}},
         )
+        if result.modified_count:
+            doc = mongo.db.patients.find_one({"_id": ObjectId(patient_id)})
+            if doc:
+                from services.patient_store_service import upsert_patient_backup
+                upsert_patient_backup(doc)
         flash("Patient deactivated.", "success")
     except Exception as exc:
         logger.error("deactivate_patient error: %s", exc)

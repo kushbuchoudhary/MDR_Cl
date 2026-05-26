@@ -35,6 +35,7 @@
             <span id="feedFps" class="feed-stat">FPS: —</span>
             <span id="feedPersons" class="feed-stat">Persons: —</span>
             <span id="feedMDR" class="feed-stat feed-stat-danger">MDR: —</span>
+            <span id="feedContact" class="feed-stat feed-stat-warning">Contact: —</span>
           </div>
           <div class="feed-placeholder" id="feedPlaceholder">
             <i class="bi bi-camera-video-off-fill"></i>
@@ -170,13 +171,16 @@ function drawDetections() {
   canvas.width = w;
   canvas.height = h;
   ctx.clearRect(0, 0, w, h);
+  const sx = w / 416;
+  const sy = h / 312;
 
   for (const d of lastDetections) {
-    const x = Number(d.x1 || 0);
-    const y = Number(d.y1 || 0);
-    const bw = Number((d.x2 || 0) - (d.x1 || 0));
-    const bh = Number((d.y2 || 0) - (d.y1 || 0));
-    ctx.strokeStyle = d.is_mdr ? '#dc3545' : '#22c55e';
+    const x = Number(d.x1 || 0) * sx;
+    const y = Number(d.y1 || 0) * sy;
+    const bw = Number((d.x2 || 0) - (d.x1 || 0)) * sx;
+    const bh = Number((d.y2 || 0) - (d.y1 || 0)) * sy;
+    const inContact = Boolean(d.in_contact);
+    ctx.strokeStyle = d.is_mdr ? '#dc3545' : (inContact ? '#f59e0b' : '#22c55e');
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, bw, bh);
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -320,17 +324,33 @@ socket.on('detection_progress', d => {
 socket.on('detection_complete', d => {
   const r = d.results || {};
   const people = r.unique_tracks ?? r.person_detections ?? 0;
-  const contacts = r.contacts_found ?? r.total_unique_contacts ?? 0;
+  const contacts = r.contacts_found ?? 0;
+  const proximity = r.proximity_pairs ?? 0;
+  const minSec = r.min_duration_seconds ?? 30;
   document.getElementById('feedFps').textContent = 'Progress: 100%';
   document.getElementById('feedPersons').textContent = `Persons: ${people}`;
-  addDetectionEvent('success', `Detection complete: ${people} people tracked, ${contacts} contacts`, 'done');
+  if (contacts > 0) {
+    document.getElementById('feedContact').textContent = `Contact: ${contacts} recorded`;
+  } else if (proximity > 0) {
+    document.getElementById('feedContact').textContent = `Proximity only (<${minSec}s)`;
+  } else {
+    document.getElementById('feedContact').textContent = 'Contact: none';
+  }
+  let summary = `Done: ${people} people, ${contacts} recorded contact(s)`;
+  if (proximity > contacts) {
+    summary += ` (${proximity} proximity event(s) were shorter than ${minSec}s — not counted)`;
+  }
+  addDetectionEvent('success', summary, 'done');
 });
 socket.on('detection_error', d => {
   addDetectionEvent('danger', `Detection failed: ${d.error || 'Unknown backend error'}`, 'error');
 });
 socket.on('stream_analysis', d => {
   const persons = Number(d.persons_detected || 0);
-  const candidates = Number(d.mdr_candidates || 0);
+  const mdrCount = Number(d.mdr_detected ?? d.mdr_candidates ?? 0);
+  const mdrName = (d.mdr_patient_name || '').trim();
+  const multiPerson = Boolean(d.multi_person);
+  const activeContacts = Array.isArray(d.active_contacts) ? d.active_contacts : [];
   const now = Date.now();
   if (lastFpsTs) {
     const localFps = (1000 / Math.max(1, now - lastFpsTs)).toFixed(1);
@@ -340,8 +360,59 @@ socket.on('stream_analysis', d => {
   }
   lastFpsTs = now;
   document.getElementById('feedPersons').textContent = `Persons: ${persons}`;
-  document.getElementById('feedMDR').textContent = `MDR: ${candidates > 0 ? 'SUSPECTED' : 'NONE'}`;
-  lastDetections = Array.isArray(d.detections) ? d.detections : [];
+
+  if (persons < 1) {
+    document.getElementById('feedMDR').textContent = 'MDR: —';
+    document.getElementById('feedMDR').classList.remove('feed-stat-danger');
+    document.getElementById('feedContact').textContent = 'Contact: —';
+  } else if (mdrCount > 0) {
+    document.getElementById('feedMDR').textContent = mdrName ? `MDR: ${mdrName}` : 'MDR: REGISTERED';
+    document.getElementById('feedMDR').classList.add('feed-stat-danger');
+    if (multiPerson && activeContacts.length > 0) {
+      const c = activeContacts[0];
+      document.getElementById('feedContact').textContent =
+        `Contact: ${c.duration_seconds}s @ ${c.distance_meters}m`;
+    } else if (multiPerson) {
+      document.getElementById('feedContact').textContent = 'Contact: monitoring';
+    } else {
+      document.getElementById('feedContact').textContent = 'Contact: — (need 2nd person)';
+    }
+  } else {
+    document.getElementById('feedMDR').textContent = 'MDR: NONE';
+    document.getElementById('feedMDR').classList.remove('feed-stat-danger');
+    const regCount = Number(d.registered_patients_count || 0);
+    if (regCount === 0) {
+      document.getElementById('feedContact').textContent = 'Contact: register MDR patients first';
+    } else if (multiPerson) {
+      document.getElementById('feedContact').textContent = activeContacts.length
+        ? `Proximity: ${activeContacts.length} pair(s)`
+        : 'Contact: watching (no MDR match)';
+    } else {
+      document.getElementById('feedContact').textContent = 'Contact: — (need 2nd person)';
+    }
+  }
+
+  if (Array.isArray(d.contact_events)) {
+    for (const ev of d.contact_events) {
+      const t = ev.type === 'contact_recorded' ? 'danger' : 'warning';
+      const risk = ev.risk_score != null
+        ? `${Math.round(ev.risk_score * 100)}%`
+        : (ev.distance_meters != null ? `${ev.distance_meters}m` : '—');
+      addDetectionEvent(t, ev.message || 'Contact update', risk);
+    }
+  }
+
+  const contactTrackIds = new Set();
+  for (const c of activeContacts) {
+    contactTrackIds.add(c.other_track);
+    if (c.mdr_track) contactTrackIds.add(c.mdr_track);
+  }
+
+  lastDetections = (Array.isArray(d.detections) ? d.detections : []).map(det => ({
+    ...det,
+    in_contact: contactTrackIds.has(det.track_id),
+  }));
+
   if (d.status === 'error') {
     addDetectionEvent('warning', 'Realtime frame analysis skipped on backend', 'stream');
   }

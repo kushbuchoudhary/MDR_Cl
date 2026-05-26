@@ -84,6 +84,23 @@ def alerts():
         return jsonify({"error": str(exc)}), 500
 
 
+@api_bp.route("/retrain", methods=["POST"])
+@login_required
+def retrain():
+    """Retrain risk model from real MongoDB contact events."""
+    try:
+        if getattr(current_user, "role", "") not in ("admin", "super_admin"):
+            return jsonify({"error": "Admin access required."}), 403
+        from services.risk_service import retrain_model
+        metrics = retrain_model(use_real_data=True)
+        if not metrics:
+            return jsonify({"error": "Retraining failed."}), 500
+        return jsonify(metrics)
+    except Exception as exc:
+        logger.error("api/retrain error: %s", exc)
+        return jsonify({"error": str(exc)}), 500
+
+
 @api_bp.route("/predict", methods=["POST"])
 @login_required
 def predict():
@@ -250,8 +267,14 @@ def handle_connect():
 
 @socketio.on("disconnect")
 def handle_disconnect():
-    _stream_state.pop(request.sid, None)
-    logger.debug("SocketIO client disconnected: %s", request.sid)
+    sid = request.sid
+    _stream_state.pop(sid, None)
+    try:
+        from services.live_stream_service import clear_session
+        clear_session(sid)
+    except Exception:
+        pass
+    logger.debug("SocketIO client disconnected: %s", sid)
 
 
 @socketio.on("request_stats")
@@ -304,36 +327,18 @@ def handle_stream_frame(payload):
             return
 
         frame_small = cv2.resize(frame, (416, 312))
-        from services.detect_service import detect_persons
-        detections = detect_persons(frame_small)
-        mdr_candidates = 0
-        for det in detections:
-            _, y1, _, y2, conf = det
-            # Height and confidence heuristic for probable primary subjects.
-            if conf >= 0.6 and (y2 - y1) >= 90:
-                mdr_candidates += 1
+        from services.live_stream_service import analyze_live_frame
 
-        # detections format: [x1, y1, x2, y2, conf]
-        emit("stream_analysis", {
-            "timestamp": datetime.utcnow().isoformat(),
-            "persons_detected": len(detections),
-            "mdr_candidates": mdr_candidates,
-            "fps": 2.0,
-            "detections": [
-                {
-                    "x1": int(det[0]),
-                    "y1": int(det[1]),
-                    "x2": int(det[2]),
-                    "y2": int(det[3]),
-                    "confidence": float(det[4]),
-                    "label": "Person",
-                    "is_mdr": False,
-                    "risk_score": 0.0,
-                }
-                for det in detections
-            ],
-            "status": "ok",
-        })
+        ward = str(payload.get("ward") or "general_ward")
+        camera_id = str(payload.get("camera_id") or "webcam")
+        result = analyze_live_frame(
+            frame_small,
+            sid=sid,
+            ward=ward,
+            camera_id=camera_id,
+            socketio=socketio,
+        )
+        emit("stream_analysis", result)
     except Exception as exc:
         logger.debug("stream_frame error: %s", exc)
         emit("stream_analysis", {
